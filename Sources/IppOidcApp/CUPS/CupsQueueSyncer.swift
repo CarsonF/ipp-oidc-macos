@@ -35,7 +35,7 @@ actor CupsQueueSyncer {
             existingURIs.keys.filter { CupsQueueNaming.isManagedQueue($0) }
         )
         for stale in managedNow where !desiredSet.contains(stale) {
-            try? runCommand("/usr/sbin/lpadmin", arguments: ["-x", stale])
+            _ = try? runCommand("/usr/sbin/lpadmin", arguments: ["-x", stale])
         }
 
         return desiredQueues.sorted()
@@ -45,7 +45,7 @@ actor CupsQueueSyncer {
         let existing = listExistingQueueURIs().keys.filter { CupsQueueNaming.isManagedQueue($0) }
         let allToRemove = Set(previouslyManaged).union(existing)
         for queue in allToRemove {
-            try? runCommand("/usr/sbin/lpadmin", arguments: ["-x", queue])
+            _ = try? runCommand("/usr/sbin/lpadmin", arguments: ["-x", queue])
         }
     }
 

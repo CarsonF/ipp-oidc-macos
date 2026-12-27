@@ -36,7 +36,9 @@ final class LanServerBrowser: ObservableObject {
     }
 
     //#region Helpers
-    private static func parseResults(_ results: Set<NWBrowser.Result>) -> [DiscoveredPrintServer] {
+    nonisolated private static func parseResults(
+        _ results: Set<NWBrowser.Result>
+    ) -> [DiscoveredPrintServer] {
         var discovered: [DiscoveredPrintServer] = []
         for result in results {
             guard case .service(let name, _, _, _) = result.endpoint else { continue }

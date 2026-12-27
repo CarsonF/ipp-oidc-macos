@@ -53,15 +53,14 @@ final class LoopbackIppProxy: @unchecked Sendable {
 
         let newListener = try NWListener(using: params)
         return try await withCheckedThrowingContinuation { continuation in
-            var resumed = false
+            let once = OnceFlag()
             newListener.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }
                 switch state {
                 case .ready:
                     let boundPort = newListener.port?.rawValue ?? 0
                     guard boundPort > 0 else {
-                        if !resumed {
-                            resumed = true
+                        if once.tryMark() {
                             newListener.cancel()
                             continuation.resume(throwing: ProxyError.failedToBind)
                         }
@@ -71,15 +70,13 @@ final class LoopbackIppProxy: @unchecked Sendable {
                     self.listener = newListener
                     self.currentPort = boundPort
                     self.lock.unlock()
-                    if !resumed {
-                        resumed = true
+                    if once.tryMark() {
                         continuation.resume(returning: boundPort)
                     }
 
                 case .failed(let error):
                     newListener.cancel()
-                    if !resumed {
-                        resumed = true
+                    if once.tryMark() {
                         continuation.resume(throwing: error)
                     }
 
@@ -296,6 +293,19 @@ final class LoopbackIppProxy: @unchecked Sendable {
 private struct IncomingHTTPRequest {
     let head: ParsedHTTPHead
     let body: Data
+}
+
+private final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var marked = false
+
+    func tryMark() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if marked { return false }
+        marked = true
+        return true
+    }
 }
 
 private enum ProxyError: Error, LocalizedError {
