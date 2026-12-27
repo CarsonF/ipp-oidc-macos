@@ -5,6 +5,8 @@ dist/
 *.xcodeproj/
 *.xcworkspace/
 .DS_Store
+__pycache__/
+*.pyc
 *.icns
 *.zip
 *.dmg
