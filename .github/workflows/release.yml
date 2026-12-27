@@ -22,7 +22,7 @@ jobs:
   release:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Resolve version metadata
         id: version
@@ -94,7 +94,7 @@ jobs:
             --output "release-artifacts/appcast.xml"
 
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: IPP-OIDC-macOS-${{ steps.version.outputs.name }}
           path: release-artifacts/*
