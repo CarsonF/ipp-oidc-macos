@@ -1,0 +1,11 @@
+.build/
+.swiftpm/
+build/
+dist/
+*.xcodeproj/
+*.xcworkspace/
+.DS_Store
+*.icns
+*.zip
+*.dmg
+appcast.xml

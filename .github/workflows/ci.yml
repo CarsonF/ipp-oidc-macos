@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build and verify app bundle
+        run: |
+          chmod +x Scripts/bundle_app.sh Scripts/generate_icon.py Scripts/generate_appcast.py Scripts/sign_sparkle.swift
+          APP_VERSION="0.0.0-ci" APP_BUILD="1" UNIVERSAL="0" ./Scripts/bundle_app.sh

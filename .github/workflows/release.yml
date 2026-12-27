@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (for example, 0.1.0)"
+        required: false
+        type: string
+      build_number:
+        description: "Optional monotonic build number override"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version metadata
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            version="${{ inputs.version }}"
+          else
+            version="0.0.${GITHUB_RUN_NUMBER}"
+          fi
+
+          if [[ -n "${{ inputs.build_number }}" ]]; then
+            build_number="${{ inputs.build_number }}"
+          else
+            build_number="${GITHUB_RUN_NUMBER}"
+          fi
+
+          echo "name=${version}" >> "$GITHUB_OUTPUT"
+          echo "build=${build_number}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build universal app bundle
+        env:
+          APP_VERSION: ${{ steps.version.outputs.name }}
+          APP_BUILD: ${{ steps.version.outputs.build }}
+          UNIVERSAL: "1"
+          SU_FEED_URL: https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml
+          SU_PUBLIC_ED_KEY: ${{ vars.SPARKLE_EDDSA_PUBLIC_KEY }}
+        run: |
+          chmod +x Scripts/bundle_app.sh Scripts/generate_icon.py Scripts/generate_appcast.py Scripts/sign_sparkle.swift
+          ./Scripts/bundle_app.sh
+
+      - name: Package release archive
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          mkdir -p release-artifacts
+          ditto -c -k --sequesterRsrc --keepParent "dist/IPP OIDC.app" "release-artifacts/IPP-OIDC-${VERSION}.zip"
+
+      - name: Sign archive and generate Sparkle appcast
+        shell: bash
+        env:
+          SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+          EXPECTED_PUBLIC_KEY: ${{ vars.SPARKLE_EDDSA_PUBLIC_KEY }}
+          VERSION: ${{ steps.version.outputs.name }}
+          BUILD: ${{ steps.version.outputs.build }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [[ -z "${SPARKLE_EDDSA_PRIVATE_KEY}" ]]; then
+            echo "SPARKLE_EDDSA_PRIVATE_KEY not set; skipping Sparkle appcast generation."
+            exit 0
+          fi
+          ARCHIVE="release-artifacts/IPP-OIDC-${VERSION}.zip"
+          ED_SIG="$(swift Scripts/sign_sparkle.swift "$ARCHIVE")"
+          DOWNLOAD_URL="https://github.com/${REPO}/releases/download/v${VERSION}/IPP-OIDC-${VERSION}.zip"
+          NOTES_URL="https://github.com/${REPO}/releases/tag/v${VERSION}"
+          python3 Scripts/generate_appcast.py \
+            --version "$VERSION" \
+            --build "$BUILD" \
+            --download-url "$DOWNLOAD_URL" \
+            --archive-path "$ARCHIVE" \
+            --ed-signature "$ED_SIG" \
+            --release-notes-url "$NOTES_URL" \
+            --output "release-artifacts/appcast.xml"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPP-OIDC-macOS-${{ steps.version.outputs.name }}
+          path: release-artifacts/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            release-artifacts/* \
+            --title "IPP OIDC ${{ steps.version.outputs.name }}" \
+            --generate-notes
