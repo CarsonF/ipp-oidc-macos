@@ -364,18 +364,7 @@ struct MenuBarView: View {
                 .toggleStyle(.checkbox)
                 .font(.caption)
 
-                if loginItem.requiresApproval {
-                    HStack(spacing: 4) {
-                        Text("Requires approval in Login Items.")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                        Button("Open Settings…") {
-                            loginItem.openSystemSettings()
-                        }
-                        .buttonStyle(.link)
-                        .font(.caption2)
-                    }
-                } else if let loginError = loginItem.lastError {
+                if let loginError = loginItem.lastError {
                     Text(loginError)
                         .font(.caption2)
                         .foregroundStyle(.orange)
