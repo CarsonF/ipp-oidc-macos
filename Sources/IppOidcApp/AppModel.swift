@@ -24,8 +24,8 @@ final class AppModel: ObservableObject {
     }
 
     let lanBrowser = LanServerBrowser()
-    let loginItem = LoginItemManager()
-    let updater = UpdateController()
+    let loginItem: LoginItemManager
+    let updater: UpdateController
 
     private static let menuBarInsertedDefaultsKey = "isMenuBarInserted"
 
@@ -53,6 +53,11 @@ final class AppModel: ObservableObject {
             discovery: discovery,
             tokenClient: tokenClient
         )
+        let loginItem = LoginItemManager()
+        self.loginItem = loginItem
+        self.updater = UpdateController(onWillInstallUpdate: {
+            loginItem.prepareForAppUpdate()
+        })
         self.transport = transport
         self.authManager = authManager
         self.ippClient = IppClient(transport: transport, tokenProvider: authManager)

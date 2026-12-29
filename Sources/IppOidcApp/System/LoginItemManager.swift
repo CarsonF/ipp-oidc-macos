@@ -1,113 +1,118 @@
 import Foundation
 import ServiceManagement
 
-/// Manages a user LaunchAgent plist so Launch at Login survives ad-hoc signed updates without
-/// duplicating entries in macOS Background Task Management.
+/// Manages the macOS Login Item (`SMAppService.mainApp`) and hands off registration across
+/// ad-hoc signed Sparkle updates so System Settings never accumulates duplicate entries.
 @MainActor
 final class LoginItemManager: ObservableObject {
-    @Published private(set) var isEnabled = false
+    @Published private(set) var status: SMAppService.Status = .notRegistered
     @Published private(set) var lastError: String?
 
-    private static let label = "family.full.ippoidc"
-    private static let configuredDefaultsKey = "loginItemConfigured"
+    private static let reRegisterAfterUpdateKey = "reRegisterLoginItemAfterUpdate"
+    private static let legacyLaunchAgentFilename = "family.full.ippoidc.plist"
 
     var isSupported: Bool {
         Bundle.main.bundleURL.pathExtension == "app"
     }
 
-    var shouldAutoEnableOnSignIn: Bool {
-        isSupported && !isEnabled && !UserDefaults.standard.bool(forKey: Self.configuredDefaultsKey)
+    var isEnabled: Bool {
+        status == .enabled
     }
 
-    private var plistURL: URL {
+    var requiresApproval: Bool {
+        status == .requiresApproval
+    }
+
+    var shouldAutoEnableOnSignIn: Bool {
+        isSupported && status == .notRegistered
+    }
+
+    private var legacyLaunchAgentURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-            .appendingPathComponent("\(Self.label).plist")
+            .appendingPathComponent(Self.legacyLaunchAgentFilename)
     }
 
     init() {
-        migrateLegacyServiceIfNeeded()
+        restoreLoginItemAfterUpdateOrMigration()
         refresh()
     }
 
     func refresh() {
         guard isSupported else {
-            isEnabled = false
+            status = .notRegistered
             return
         }
-        let exists = FileManager.default.fileExists(atPath: plistURL.path)
-        isEnabled = exists
-        if exists {
-            updatePlistPathIfMoved()
-        }
+        status = SMAppService.mainApp.status
     }
 
     func setEnabled(_ enabled: Bool) {
         guard isSupported else { return }
         objectWillChange.send()
         lastError = nil
-        UserDefaults.standard.set(true, forKey: Self.configuredDefaultsKey)
+        removeLegacyLaunchAgentIfPresent()
 
-        // Remove any SMAppService registration for this build so it cannot duplicate the agent.
-        try? SMAppService.mainApp.unregister()
+        if enabled && status == .requiresApproval {
+            openSystemSettings()
+            refresh()
+            return
+        }
 
         do {
             if enabled {
-                try writeLaunchAgentPlist()
-            } else if FileManager.default.fileExists(atPath: plistURL.path) {
-                try FileManager.default.removeItem(at: plistURL)
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
             }
         } catch {
             lastError = error.localizedDescription
         }
         refresh()
+        if enabled && status == .requiresApproval {
+            lastError = nil
+        }
+    }
+
+    /// Unregisters this build's cdhash-bound login item right before Sparkle swaps the bundle,
+    /// flagging the updated build to re-register cleanly on relaunch.
+    func prepareForAppUpdate() {
+        guard isSupported else { return }
+        let current = SMAppService.mainApp.status
+        guard current == .enabled || current == .requiresApproval else { return }
+        UserDefaults.standard.set(true, forKey: Self.reRegisterAfterUpdateKey)
+        UserDefaults.standard.synchronize()
+        try? SMAppService.mainApp.unregister()
+        refresh()
+    }
+
+    func openSystemSettings() {
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     //#region Helpers
-    private func migrateLegacyServiceIfNeeded() {
+    private func restoreLoginItemAfterUpdateOrMigration() {
         guard isSupported else { return }
-        let legacyStatus = SMAppService.mainApp.status
-        guard legacyStatus == .enabled || legacyStatus == .requiresApproval else { return }
-        if legacyStatus == .enabled && !FileManager.default.fileExists(atPath: plistURL.path) {
-            try? writeLaunchAgentPlist()
-            UserDefaults.standard.set(true, forKey: Self.configuredDefaultsKey)
+        var shouldRegister = false
+
+        if removeLegacyLaunchAgentIfPresent() {
+            shouldRegister = true
         }
-        try? SMAppService.mainApp.unregister()
+        if UserDefaults.standard.bool(forKey: Self.reRegisterAfterUpdateKey) {
+            UserDefaults.standard.removeObject(forKey: Self.reRegisterAfterUpdateKey)
+            shouldRegister = true
+        }
+
+        if shouldRegister && SMAppService.mainApp.status != .enabled {
+            try? SMAppService.mainApp.register()
+        }
     }
 
-    private func writeLaunchAgentPlist() throws {
-        let dir = plistURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        let bundleID = Bundle.main.bundleIdentifier ?? Self.label
-        let plist: [String: Any] = [
-            "Label": Self.label,
-            "ProgramArguments": ["/usr/bin/open", "-g", "-a", Bundle.main.bundleURL.path],
-            "RunAtLoad": true,
-            "AssociatedBundleIdentifiers": [bundleID],
-        ]
-        let data = try PropertyListSerialization.data(
-            fromPropertyList: plist,
-            format: .xml,
-            options: 0
-        )
-        try data.write(to: plistURL, options: .atomic)
-    }
-
-    private func updatePlistPathIfMoved() {
-        guard
-            let data = try? Data(contentsOf: plistURL),
-            let dict = try? PropertyListSerialization.propertyList(
-                from: data,
-                options: [],
-                format: nil
-            ) as? [String: Any],
-            let args = dict["ProgramArguments"] as? [String],
-            args.last != Bundle.main.bundleURL.path
-        else {
-            return
-        }
-        try? writeLaunchAgentPlist()
+    @discardableResult
+    private func removeLegacyLaunchAgentIfPresent() -> Bool {
+        let path = legacyLaunchAgentURL.path
+        guard FileManager.default.fileExists(atPath: path) else { return false }
+        try? FileManager.default.removeItem(at: legacyLaunchAgentURL)
+        return true
     }
     //#endregion
 }
