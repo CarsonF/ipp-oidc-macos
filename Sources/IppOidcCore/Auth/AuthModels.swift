@@ -3,6 +3,7 @@ import Foundation
 /// Persisted OIDC session, pending PKCE state, and managed local CUPS queue metadata.
 public struct StoredAuthState: Codable, Sendable, Equatable {
     public var serverURL: String
+    public var serverName: String?
     public var clientId: String
     public var discovery: OAuthDiscoveryResult?
     public var tokens: TokenSet?
@@ -11,6 +12,7 @@ public struct StoredAuthState: Codable, Sendable, Equatable {
 
     public init(
         serverURL: String = "",
+        serverName: String? = nil,
         clientId: String = "",
         discovery: OAuthDiscoveryResult? = nil,
         tokens: TokenSet? = nil,
@@ -18,6 +20,7 @@ public struct StoredAuthState: Codable, Sendable, Equatable {
         managedLocalQueues: [String] = []
     ) {
         self.serverURL = serverURL
+        self.serverName = serverName
         self.clientId = clientId
         self.discovery = discovery
         self.tokens = tokens
@@ -84,6 +87,7 @@ public struct PendingPkceState: Codable, Sendable, Equatable {
 
 public struct AuthSessionState: Sendable, Equatable {
     public let serverURL: String
+    public let serverName: String?
     public let clientId: String
     public let issuer: String?
     public let isSignedIn: Bool
@@ -96,6 +100,7 @@ public struct AuthSessionState: Sendable, Equatable {
 
     public init(
         serverURL: String = "",
+        serverName: String? = nil,
         clientId: String = "",
         issuer: String? = nil,
         isSignedIn: Bool = false,
@@ -107,6 +112,7 @@ public struct AuthSessionState: Sendable, Equatable {
         lastTokenRefreshEpochSec: Int64? = nil
     ) {
         self.serverURL = serverURL
+        self.serverName = serverName
         self.clientId = clientId
         self.issuer = issuer
         self.isSignedIn = isSignedIn
@@ -122,6 +128,7 @@ public struct AuthSessionState: Sendable, Equatable {
         guard let stored else { return AuthSessionState() }
         return AuthSessionState(
             serverURL: stored.serverURL,
+            serverName: stored.serverName,
             clientId: stored.clientId,
             issuer: stored.discovery?.issuer,
             isSignedIn: stored.tokens != nullToken,

@@ -6,6 +6,8 @@ actor CupsQueueSyncer {
     func sync(
         printers: [CupsPrinterSummary],
         proxyPort: UInt16,
+        serverName: String?,
+        serverURL: String,
         previouslyManaged: [String]
     ) async throws -> [String] {
         let existingURIs = listExistingQueueURIs()
@@ -20,14 +22,23 @@ actor CupsQueueSyncer {
             desiredQueues.append(localName)
 
             let needsDriverSetup = existingURIs[localName] != targetURI
-            var args = ["-p", localName, "-E", "-D", printer.displayName]
-            if let location = printer.location, !location.isEmpty {
-                args.append(contentsOf: ["-L", location])
-            }
             if needsDriverSetup {
-                args.append(contentsOf: ["-v", targetURI, "-m", "everywhere"])
+                // Run `-m everywhere` before `-D`/`-L` so PPD generation cannot wipe metadata.
+                try runCommand(
+                    "/usr/sbin/lpadmin",
+                    arguments: ["-p", localName, "-E", "-v", targetURI, "-m", "everywhere"]
+                )
             }
-            try runCommand("/usr/sbin/lpadmin", arguments: args)
+
+            var metadataArgs = ["-p", localName, "-E", "-D", printer.displayName]
+            if let location = CupsQueueNaming.resolvedLocation(
+                printerLocation: printer.location,
+                serverName: serverName,
+                serverURL: serverURL
+            ) {
+                metadataArgs.append(contentsOf: ["-L", location])
+            }
+            try runCommand("/usr/sbin/lpadmin", arguments: metadataArgs)
         }
 
         let desiredSet = Set(desiredQueues)

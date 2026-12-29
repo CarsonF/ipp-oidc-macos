@@ -37,6 +37,21 @@ public actor AuthManager: AuthTokenProvider {
         storage.load()?.serverURL.nilIfEmpty
     }
 
+    public func currentServerName() -> String? {
+        storage.load()?.serverName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .nilIfEmpty
+    }
+
+    public func saveServerName(_ name: String?) throws {
+        var state = storage.load() ?? StoredAuthState()
+        let cleaned = name?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        guard state.serverName != cleaned else { return }
+        state.serverName = cleaned
+        try storage.save(state)
+        emit(.stateChanged(AuthSessionState.from(state)))
+    }
+
     public func currentTokens() -> TokenSet? {
         storage.load()?.tokens
     }
@@ -54,6 +69,7 @@ public actor AuthManager: AuthTokenProvider {
     public func beginSignIn(
         rawServerURL: String,
         manualClientId: String? = nil,
+        serverName: String? = nil,
         redirectURI: String = Pkce.defaultRedirectURI
     ) async throws -> String {
         let result = try await discovery.discover(rawServerURL: rawServerURL)
@@ -74,8 +90,19 @@ public actor AuthManager: AuthTokenProvider {
         )
 
         let existing = storage.load()
+        let cleanedName = serverName?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let resolvedServerName: String?
+        if let cleanedName {
+            resolvedServerName = cleanedName
+        } else if existing?.serverURL.caseInsensitiveCompare(result.serverURL) == .orderedSame {
+            resolvedServerName = existing?.serverName
+        } else {
+            resolvedServerName = nil
+        }
+
         let updated = StoredAuthState(
             serverURL: result.serverURL,
+            serverName: resolvedServerName,
             clientId: clientId,
             discovery: existing?.discovery,
             tokens: existing?.tokens,
@@ -123,6 +150,7 @@ public actor AuthManager: AuthTokenProvider {
             )
             let next = StoredAuthState(
                 serverURL: pending.discovery.serverURL,
+                serverName: stored.serverName,
                 clientId: pending.clientId,
                 discovery: pending.discovery,
                 tokens: tokens,
@@ -198,10 +226,12 @@ public actor AuthManager: AuthTokenProvider {
         }
 
         let keptServer = stored?.serverURL ?? ""
+        let keptName = stored?.serverName
         let keptQueues = stored?.managedLocalQueues ?? []
         if !keptServer.isEmpty {
             let next = StoredAuthState(
                 serverURL: keptServer,
+                serverName: keptName,
                 managedLocalQueues: keptQueues
             )
             try? storage.save(next)

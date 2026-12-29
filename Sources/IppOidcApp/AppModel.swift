@@ -16,10 +16,18 @@ final class AppModel: ObservableObject {
     @Published private(set) var proxyPort: UInt16 = 0
     @Published var serverURLInput = ""
     @Published var manualClientIdInput = ""
+    @Published var isMenuBarInserted = true {
+        didSet {
+            guard isMenuBarInserted != oldValue else { return }
+            UserDefaults.standard.set(isMenuBarInserted, forKey: Self.menuBarInsertedDefaultsKey)
+        }
+    }
 
     let lanBrowser = LanServerBrowser()
     let loginItem = LoginItemManager()
     let updater = UpdateController()
+
+    private static let menuBarInsertedDefaultsKey = "isMenuBarInserted"
 
     private let transport: URLSessionHTTPTransport
     private let authManager: AuthManager
@@ -29,7 +37,9 @@ final class AppModel: ObservableObject {
     private let webAuth = WebAuthSession()
     private let notifications = NotificationHelper()
     private var keepaliveTask: Task<Void, Never>?
+    private var serverNameLookupTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
+    private var reopenObserver: NSObjectProtocol?
     private var cancellables = Set<AnyCancellable>()
     private var isPopoverOpen = false
 
@@ -48,9 +58,18 @@ final class AppModel: ObservableObject {
         self.ippClient = IppClient(transport: transport, tokenProvider: authManager)
         self.proxy = LoopbackIppProxy(authManager: authManager, transport: transport)
 
+        if UserDefaults.standard.object(forKey: Self.menuBarInsertedDefaultsKey) != nil {
+            self.isMenuBarInserted = UserDefaults.standard.bool(
+                forKey: Self.menuBarInsertedDefaultsKey
+            )
+        }
+
         // Forward nested ObservableObject changes so views observing AppModel stay in sync.
         lanBrowser.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        lanBrowser.$servers
+            .sink { [weak self] servers in self?.handleDiscoveredServersUpdated(servers) }
             .store(in: &cancellables)
         loginItem.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -68,6 +87,15 @@ final class AppModel: ObservableObject {
                 await self?.handleSystemWake()
             }
         }
+        reopenObserver = NotificationCenter.default.addObserver(
+            forName: .ippOidcReopenRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.showMenuBarIcon()
+            }
+        }
 
         Task {
             await bootstrap()
@@ -76,8 +104,18 @@ final class AppModel: ObservableObject {
 
     deinit {
         keepaliveTask?.cancel()
+        serverNameLookupTask?.cancel()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        if let reopenObserver {
+            NotificationCenter.default.removeObserver(reopenObserver)
+        }
+    }
+
+    func showMenuBarIcon() {
+        if !isMenuBarInserted {
+            isMenuBarInserted = true
         }
     }
 
@@ -96,16 +134,24 @@ final class AppModel: ObservableObject {
 
     func onPopoverClosed() {
         isPopoverOpen = false
-        lanBrowser.stop()
+        if serverNameLookupTask == nil {
+            lanBrowser.stop()
+        }
     }
 
-    func signIn(serverURL overrideURL: String? = nil) async {
+    func signIn(
+        serverURL overrideURL: String? = nil,
+        serverName overrideName: String? = nil
+    ) async {
         let targetURL = (overrideURL ?? serverURLInput)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetURL.isEmpty else {
             errorMessage = "Enter a print server HTTPS URL or pick a discovered server."
             return
         }
+
+        let resolvedName = overrideName
+            ?? matchingDiscoveredServer(for: targetURL, in: lanBrowser.servers)?.name
 
         serverURLInput = targetURL
         isBusy = true
@@ -116,7 +162,8 @@ final class AppModel: ObservableObject {
         do {
             let authURLString = try await authManager.beginSignIn(
                 rawServerURL: targetURL,
-                manualClientId: manualClientIdInput
+                manualClientId: manualClientIdInput,
+                serverName: resolvedName
             )
             guard let authURL = URL(string: authURLString) else {
                 throw OAuthDiscoveryError.invalidURL(authURLString)
@@ -165,9 +212,12 @@ final class AppModel: ObservableObject {
             printers = remotePrinters
 
             let previouslyManaged = await authManager.managedLocalQueues()
+            let serverName = await authManager.currentServerName()
             let syncedQueues = try await queueSyncer.sync(
                 printers: remotePrinters,
                 proxyPort: port,
+                serverName: serverName,
+                serverURL: serverURL,
                 previouslyManaged: previouslyManaged
             )
             try await authManager.saveManagedLocalQueues(syncedQueues)
@@ -205,6 +255,8 @@ final class AppModel: ObservableObject {
 
         keepaliveTask?.cancel()
         keepaliveTask = nil
+        serverNameLookupTask?.cancel()
+        serverNameLookupTask = nil
 
         let managed = await authManager.managedLocalQueues()
         await queueSyncer.removeAllManaged(previouslyManaged: managed)
@@ -222,6 +274,7 @@ final class AppModel: ObservableObject {
 
     func shutdown() {
         keepaliveTask?.cancel()
+        serverNameLookupTask?.cancel()
         lanBrowser.stop()
         proxy.stop()
     }
@@ -255,6 +308,7 @@ final class AppModel: ObservableObject {
                 scheduleKeepalive(for: tokens, justRefreshed: false)
             }
             await syncPrinters(silent: true)
+            scheduleServerNameLookupIfNeeded(for: initial.serverURL)
         } else if isPopoverOpen {
             lanBrowser.start()
         }
@@ -281,12 +335,61 @@ final class AppModel: ObservableObject {
             session = state
             sessionExpiredAlert = true
             keepaliveTask?.cancel()
+            showMenuBarIcon()
             notifications.notifySignInRequired(serverURL: state.serverURL)
 
         case .signedOut(let state):
             session = state
             sessionExpiredAlert = false
             keepaliveTask?.cancel()
+        }
+    }
+
+    private func scheduleServerNameLookupIfNeeded(for serverURL: String) {
+        guard !serverURL.isEmpty, session.serverName == nil else { return }
+        serverNameLookupTask?.cancel()
+        lanBrowser.start()
+        serverNameLookupTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.finishServerNameLookup()
+        }
+    }
+
+    private func finishServerNameLookup() {
+        serverNameLookupTask?.cancel()
+        serverNameLookupTask = nil
+        if session.isSignedIn {
+            lanBrowser.stop()
+        }
+    }
+
+    private func handleDiscoveredServersUpdated(_ servers: [DiscoveredPrintServer]) {
+        guard session.isSignedIn, session.serverName == nil, !session.serverURL.isEmpty else {
+            return
+        }
+        guard let matched = matchingDiscoveredServer(for: session.serverURL, in: servers) else {
+            return
+        }
+        finishServerNameLookup()
+        Task {
+            try? await authManager.saveServerName(matched.name)
+            await syncPrinters(silent: true)
+        }
+    }
+
+    private func matchingDiscoveredServer(
+        for rawURL: String,
+        in servers: [DiscoveredPrintServer]
+    ) -> DiscoveredPrintServer? {
+        guard let normalized = try? OAuthDiscovery.normalizeServerURL(
+            rawURL,
+            allowInsecureHTTP: false
+        ) else {
+            return nil
+        }
+        return servers.first {
+            $0.url.caseInsensitiveCompare(normalized) == .orderedSame
         }
     }
 

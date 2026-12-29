@@ -25,4 +25,38 @@ final class CupsQueueNamingTests: XCTestCase {
             "ipp://127.0.0.1:19631/ipp/print"
         )
     }
+
+    func testResolvesLocationFallbackOrder() {
+        XCTAssertEqual(
+            CupsQueueNaming.resolvedLocation(
+                printerLocation: "Office",
+                serverName: "Full Cloud Printing",
+                serverURL: "https://print.full.family"
+            ),
+            "Office"
+        )
+        XCTAssertEqual(
+            CupsQueueNaming.resolvedLocation(
+                printerLocation: "  ",
+                serverName: "Full Cloud Printing",
+                serverURL: "https://print.full.family"
+            ),
+            "Full Cloud Printing"
+        )
+        XCTAssertEqual(
+            CupsQueueNaming.resolvedLocation(
+                printerLocation: nil,
+                serverName: nil,
+                serverURL: "https://print.full.family"
+            ),
+            "print.full.family"
+        )
+        XCTAssertNil(
+            CupsQueueNaming.resolvedLocation(
+                printerLocation: nil,
+                serverName: "",
+                serverURL: nil
+            )
+        )
+    }
 }

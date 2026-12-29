@@ -8,7 +8,7 @@ struct IppOidcApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra(isInserted: menuBarInsertedBinding) {
             MenuBarView(model: model)
                 .background(
                     WindowVisibilityObserver(
@@ -29,6 +29,17 @@ struct IppOidcApp: App {
         .menuBarExtraStyle(.window)
     }
 
+    private var menuBarInsertedBinding: Binding<Bool> {
+        Binding(
+            get: { model.isMenuBarInserted },
+            set: { newValue in
+                if model.isMenuBarInserted != newValue {
+                    model.isMenuBarInserted = newValue
+                }
+            }
+        )
+    }
+
     private var menuBarSymbolName: String {
         if model.sessionExpiredAlert {
             return "exclamationmark.triangle.fill"
@@ -43,9 +54,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
     }
 
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
+        NotificationCenter.default.post(name: .ippOidcReopenRequested, object: nil)
+        return true
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
+}
+
+extension Notification.Name {
+    static let ippOidcReopenRequested = Notification.Name("family.full.ippoidc.reopenRequested")
 }
 
 //#region Popover visibility bridge

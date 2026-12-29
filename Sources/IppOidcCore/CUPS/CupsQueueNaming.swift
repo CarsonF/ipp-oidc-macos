@@ -33,4 +33,31 @@ public enum CupsQueueNaming {
         }
         return "ipp://127.0.0.1:\(port)\(normalizedPath)"
     }
+
+    /// Resolves the macOS CUPS `-L` location from IPP location, discovered server name, or host.
+    public static func resolvedLocation(
+        printerLocation: String?,
+        serverName: String?,
+        serverURL: String?
+    ) -> String? {
+        if let loc = printerLocation?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !loc.isEmpty
+        {
+            return loc
+        }
+        if let name = serverName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty
+        {
+            return name
+        }
+        if let rawURL = serverURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawURL.isEmpty,
+           let host = URLComponents(string: rawURL)?.host?
+               .trimmingCharacters(in: .whitespacesAndNewlines),
+           !host.isEmpty
+        {
+            return host
+        }
+        return nil
+    }
 }

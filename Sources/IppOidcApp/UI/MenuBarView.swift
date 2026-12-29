@@ -136,7 +136,9 @@ struct MenuBarView: View {
 
                     ForEach(lanBrowser.servers) { server in
                         Button {
-                            Task { await model.signIn(serverURL: server.url) }
+                            Task {
+                                await model.signIn(serverURL: server.url, serverName: server.name)
+                            }
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "wifi")
@@ -250,10 +252,11 @@ struct MenuBarView: View {
                 Circle()
                     .fill(model.proxyPort > 0 ? Color.green : Color.orange)
                     .frame(width: 7, height: 7)
-                Text(model.session.serverURL)
+                Text(model.session.serverName ?? model.session.serverURL)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .help(model.session.serverURL)
                 Spacer()
                 if model.proxyPort > 0 {
                     Text("Ready")
