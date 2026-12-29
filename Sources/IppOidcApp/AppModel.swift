@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import IppOidcCore
 
@@ -29,6 +30,8 @@ final class AppModel: ObservableObject {
     private let notifications = NotificationHelper()
     private var keepaliveTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
+    private var cancellables = Set<AnyCancellable>()
+    private var isPopoverOpen = false
 
     init() {
         let store = FileAuthStore(fileURL: FileAuthStore.defaultURL())
@@ -44,6 +47,17 @@ final class AppModel: ObservableObject {
         self.authManager = authManager
         self.ippClient = IppClient(transport: transport, tokenProvider: authManager)
         self.proxy = LoopbackIppProxy(authManager: authManager, transport: transport)
+
+        // Forward nested ObservableObject changes so views observing AppModel stay in sync.
+        lanBrowser.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        loginItem.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        updater.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
 
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
@@ -69,9 +83,11 @@ final class AppModel: ObservableObject {
 
     func onPopoverOpened() {
         loginItem.refresh()
+        let wasOpen = isPopoverOpen
+        isPopoverOpen = true
         if !session.isSignedIn {
             lanBrowser.start()
-        } else {
+        } else if !wasOpen {
             Task {
                 await syncPrinters(silent: true)
             }
@@ -79,6 +95,7 @@ final class AppModel: ObservableObject {
     }
 
     func onPopoverClosed() {
+        isPopoverOpen = false
         lanBrowser.stop()
     }
 
@@ -115,7 +132,7 @@ final class AppModel: ObservableObject {
             await syncPrinters(silent: false)
 
             // Enable Launch at Login on first successful sign-in so background printing persists.
-            if loginItem.isSupported && !loginItem.isEnabled {
+            if loginItem.shouldAutoEnableOnSignIn {
                 loginItem.setEnabled(true)
             }
         } catch {
@@ -238,6 +255,8 @@ final class AppModel: ObservableObject {
                 scheduleKeepalive(for: tokens, justRefreshed: false)
             }
             await syncPrinters(silent: true)
+        } else if isPopoverOpen {
+            lanBrowser.start()
         }
     }
 

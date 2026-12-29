@@ -5,7 +5,17 @@ import SwiftUI
 /// Menu-bar popover for one-tap LAN discovery, OIDC sign-in, printer status, and app settings.
 struct MenuBarView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var lanBrowser: LanServerBrowser
+    @ObservedObject var loginItem: LoginItemManager
+    @ObservedObject var updater: UpdateController
     @State private var showAdvanced = false
+
+    init(model: AppModel) {
+        self.model = model
+        self.lanBrowser = model.lanBrowser
+        self.loginItem = model.loginItem
+        self.updater = model.updater
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -107,13 +117,24 @@ struct MenuBarView: View {
                 }
             }
 
-            if !model.lanBrowser.servers.isEmpty {
+            if !lanBrowser.servers.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Discovered on local network")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("Discovered on local network")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            lanBrowser.restart()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Rescan local network")
+                    }
 
-                    ForEach(model.lanBrowser.servers) { server in
+                    ForEach(lanBrowser.servers) { server in
                         Button {
                             Task { await model.signIn(serverURL: server.url) }
                         } label: {
@@ -141,6 +162,50 @@ struct MenuBarView: View {
                         .buttonStyle(.plain)
                         .disabled(model.isBusy)
                     }
+                }
+            } else if lanBrowser.localNetworkDenied {
+                VStack(alignment: .leading, spacing: 6) {
+                    banner(
+                        text: "Local network access is blocked. Allow IPP OIDC in "
+                            + "System Settings > Privacy & Security > Local Network "
+                            + "to auto-discover servers.",
+                        systemImage: "wifi.exclamationmark",
+                        tint: .orange
+                    )
+                    HStack(spacing: 10) {
+                        Button("Open Local Network Settings…") {
+                            lanBrowser.openLocalNetworkSettings()
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+
+                        Button("Retry") {
+                            lanBrowser.restart()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                    }
+                }
+            } else if let lanError = lanBrowser.lastError {
+                HStack(spacing: 6) {
+                    Text("Discovery error: \(lanError)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Retry") {
+                        lanBrowser.restart()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption2)
+                }
+            } else if lanBrowser.isSearching {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Searching local network…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -285,26 +350,44 @@ struct MenuBarView: View {
     //#region Footer and helpers
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if model.loginItem.isSupported {
+            if loginItem.isSupported {
                 Toggle(
                     "Launch at login",
                     isOn: Binding(
-                        get: { model.loginItem.isEnabled },
-                        set: { model.loginItem.setEnabled($0) }
+                        get: { loginItem.isEnabled },
+                        set: { loginItem.setEnabled($0) }
                     )
                 )
                 .toggleStyle(.checkbox)
                 .font(.caption)
+
+                if loginItem.requiresApproval {
+                    HStack(spacing: 4) {
+                        Text("Requires approval in Login Items.")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                        Button("Open Settings…") {
+                            loginItem.openSystemSettings()
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption2)
+                    }
+                } else if let loginError = loginItem.lastError {
+                    Text(loginError)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             HStack {
-                if model.updater.isConfigured {
+                if updater.isConfigured {
                     Button("Check for Updates…") {
-                        model.updater.checkForUpdates()
+                        updater.checkForUpdates()
                     }
                     .buttonStyle(.borderless)
                     .font(.caption)
-                    .disabled(!model.updater.canCheckForUpdates)
+                    .disabled(!updater.canCheckForUpdates)
                 }
 
                 Spacer()
